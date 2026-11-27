@@ -26,6 +26,9 @@ class Store:
         self._frozen: dict[tuple[str, int], str] = {}
         # 初始化建种子血缘索引
         self._build_lineage_from_seed()
+        # 补充仓储养护/发运口径演示数据（箱号、包装批、养护快照）
+        from app.seed_extra import bootstrap_storage
+        bootstrap_storage(self)
 
     # ── 表操作 ──
 

@@ -21,6 +21,26 @@ def require_service(module: str):
     return service
 
 
+def collect_filters(service, request: Request) -> dict[str, str]:
+    return {
+        key: value.strip()
+        for key, value in request.query_params.items()
+        if key in service.LIST_FIELDS and value.strip()
+    }
+
+
+def collect_range_filters(service, request: Request) -> dict[str, tuple[str | None, str | None]]:
+    """解析区间参数：<字段>_start / <字段>_end（闭区间），仅放行服务声明的 RANGE_FIELDS。"""
+    ranges: dict[str, tuple[str | None, str | None]] = {}
+    params = request.query_params
+    for field in getattr(service, "RANGE_FIELDS", ()):
+        start_text = params.get(f"{field}_start", "").strip() or None
+        end_text = params.get(f"{field}_end", "").strip() or None
+        if start_text or end_text:
+            ranges[field] = (start_text, end_text)
+    return ranges
+
+
 @router.get("/{module}", response_model=PageResult[dict])
 def list_entries(
     module: str,
@@ -31,13 +51,11 @@ def list_entries(
     size: int = Query(default=20, ge=1, le=200),
 ) -> PageResult[dict]:
     service = require_service(module)
-    filters = {
-        key: value.strip()
-        for key, value in request.query_params.items()
-        if key in service.LIST_FIELDS and value.strip()
-    }
+    filters = collect_filters(service, request)
+    range_filters = collect_range_filters(service, request)
     items, total = service.list_entries(
-        filters=filters, keyword=keyword, status=status, page=page, size=size)
+        filters=filters, keyword=keyword, status=status, page=page, size=size,
+        range_filters=range_filters)
     return PageResult(items=items, total=total, page=page, size=size)
 
 
@@ -49,13 +67,11 @@ def export_entries(
     status: str | None = Query(default=None),
 ) -> StreamingResponse:
     service = require_service(module)
-    filters = {
-        key: value.strip()
-        for key, value in request.query_params.items()
-        if key in service.LIST_FIELDS and value.strip()
-    }
+    filters = collect_filters(service, request)
+    range_filters = collect_range_filters(service, request)
     items, _ = service.list_entries(
-        filters=filters, keyword=keyword, status=status, page=1, size=1_000_000)
+        filters=filters, keyword=keyword, status=status, page=1, size=1_000_000,
+        range_filters=range_filters)
     output = io.StringIO()
     output.write("\ufeff")
     writer = csv.writer(output, lineterminator="\n")
@@ -85,9 +101,16 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
 @router.post("/{module}", response_model=ActionResult)
 def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
-    entry, missing = service.create_entry(payload.values)
-    if missing:
-        return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
+    entry, errors = service.create_entry(payload.values)
+    if entry is None:
+        # 区分“缺必填”与业务校验拒绝（如箱号串库、同一箱已发运），便于前端解释
+        missing = [
+            field for field in service.REQUIRED_FIELDS
+            if not str(payload.values.get(field) or "").strip()
+        ]
+        if missing and all(err in missing for err in errors):
+            return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(errors)}")
+        return ActionResult(ok=False, message=f"登记被业务规则拒绝：{'；'.join(errors)}")
     return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
 
 

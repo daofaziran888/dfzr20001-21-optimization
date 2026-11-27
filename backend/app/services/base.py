@@ -6,9 +6,23 @@ on_withdraw 等业务钩子。
 """
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Any
 
 from app.store import store
+
+
+def parse_date(value: Any) -> date | None:
+    """把业务字段里的日期值解析为 date，无法解析时返回 None。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return datetime.strptime(text[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
 
 
 class BaseModuleService:
@@ -20,6 +34,8 @@ class BaseModuleService:
     STATUS_ORDER: list[str] = []
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
+    # 支持按 [起, 止] 闭区间筛选的日期字段
+    RANGE_FIELDS: tuple[str, ...] = ()
 
     # ── 通用 CRUD ──
 
@@ -31,6 +47,7 @@ class BaseModuleService:
         status: str | None = None,
         page: int = 1,
         size: int = 20,
+        range_filters: dict[str, tuple[str | None, str | None]] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         rows = list(store.rows(self.MODULE))
         for field, expected in (filters or {}).items():
@@ -39,6 +56,23 @@ class BaseModuleService:
                     row for row in rows
                     if expected.casefold() in str(row.get(field, "")).casefold()
                 ]
+        # 日期区间筛选（统一在这里做口径，子类只负责给出每行的口径值）
+        for field, (start_text, end_text) in (range_filters or {}).items():
+            if field not in self.RANGE_FIELDS:
+                continue
+            start = parse_date(start_text)
+            end = parse_date(end_text)
+            kept = []
+            for row in rows:
+                row_date = parse_date(self.range_value(row, field))
+                if row_date is None:
+                    continue
+                if start and row_date < start:
+                    continue
+                if end and row_date > end:
+                    continue
+                kept.append(row)
+            rows = kept
         if keyword and self.LIST_FIELDS:
             field = self.LIST_FIELDS[0]
             rows = [row for row in rows if keyword.casefold() in str(row.get(field, "")).casefold()]
@@ -47,6 +81,10 @@ class BaseModuleService:
         total = len(rows)
         start = (page - 1) * size
         return rows[start:start + size], total
+
+    def range_value(self, row: dict[str, Any], field: str) -> Any:
+        """区间筛选时某行在指定字段上的口径值，默认取行内原值，子类可重写统一口径。"""
+        return row.get(field)
 
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         return store.find(self.MODULE, entry_id)
@@ -74,7 +112,7 @@ class BaseModuleService:
                         "shipment_id", "shipment_no", "upstream_module", "upstream_id",
                         "fermentation_warning", "moisture_warning", "linked_defects",
                         "audit_ref", "上游工序", "上游记录ID", "批次号", "登记编号",
-                        "序号"]
+                        "序号", "箱号", "养护核对", "养护快照"]
         for ef in extra_fields:
             if ef in values:
                 entry[ef] = values[ef]

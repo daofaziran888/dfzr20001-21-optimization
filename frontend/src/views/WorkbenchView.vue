@@ -33,6 +33,16 @@
         <span>{{ field }}</span>
         <input v-model="filters[field]" :data-testid="`filter-${field}`" :placeholder="`按${field}检索`" />
       </label>
+      <template v-if="meta.key === 'storage'">
+        <label class="filter-item">
+          <span>翻仓日期起（包装批口径）</span>
+          <input v-model="rangeFilters.翻仓日期_start" data-testid="filter-翻仓日期_start" type="date" />
+        </label>
+        <label class="filter-item">
+          <span>翻仓日期止（包装批口径）</span>
+          <input v-model="rangeFilters.翻仓日期_end" data-testid="filter-翻仓日期_end" type="date" />
+        </label>
+      </template>
       <button class="btn" data-testid="query" type="submit">查询</button>
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
@@ -154,6 +164,7 @@ const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
+const rangeFilters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
@@ -197,13 +208,14 @@ function getProcessName(module: string): string {
 
 function resetFilters() {
   filters.value = {}
+  rangeFilters.value = {}
   void reload()
 }
 
 async function exportRows() {
   errorMessage.value = ''
   try {
-    await downloadEntries(meta.key, filters.value)
+    await downloadEntries(meta.key, { ...filters.value, ...rangeFilters.value })
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '导出失败'
   }
@@ -244,7 +256,7 @@ async function runAction(action: string, row: EntryRow) {
 async function reload() {
   errorMessage.value = ''
   try {
-    const payload = await listEntries(meta.key, filters.value)
+    const payload = await listEntries(meta.key, { ...filters.value, ...rangeFilters.value })
     rows.value = payload.items
     total.value = payload.total
   } catch (error) {
